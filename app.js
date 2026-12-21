@@ -29,7 +29,7 @@ motifs.push(['手机充值','竖屏轮廓和闪电一起表示充值。'],['火�
 document.documentElement.dataset.iconMode=3
 
 let modeIndex=3,serviceIndex=1
-const getFrame=id=>'frames/'+id+'.png'
+const getFrame=id=>'frames/'+id+'.webp'
 const getAsset=id=>'assets/'+id+'.svg'
 const fly=(el,d=340)=>{if(!rm.matches)el.animate([{opacity:.42,transform:'translateY(5px)'},{opacity:1,transform:'none'}],{duration:d,easing:'cubic-bezier(.2,.7,.3,1)'})}
 const sourceKey=i=>families[modeIndex]+'-'+keys[i]
@@ -60,7 +60,8 @@ function selectFamily(i){
  matchSample(i)
  const url=getFrame(families[i])
  const n=new Image()
- n.onload=()=>{if(i===modeIndex){target.src=url;target.alt='首页。'+styles[i][2]+'图标与轻量语音入口。';if(!rm.matches)target.animate([{opacity:.76},{opacity:1}],{duration:260})}}
+ n.onerror=()=>{if(n.src.endsWith('.webp'))n.src=url.replace('.webp','.png')}
+ n.onload=()=>{if(i===modeIndex){target.src=n.getAttribute("src");target.alt='首页。'+styles[i][2]+'图标与轻量语音入口。';if(!rm.matches)target.animate([{opacity:.76},{opacity:1}],{duration:260})}}
  n.src=url
  choose(serviceIndex)
  resetStrips()
@@ -89,9 +90,12 @@ rolling.onclick=()=>list.scrollTo({top:list.scrollTop>list.scrollHeight-list.cli
 list.onscroll=()=>{$('span',rolling).textContent=list.scrollTop>list.scrollHeight-list.clientHeight-3?'回到开头':'滚动列表'}
 function railInit(rail){
  const indices=$$('button',rail.previousElementSibling),frames=$$('figure',rail)
+ let selected=-1
  function currentPage(){
   if(innerWidth>760)return
   const d=frames.map(e=>Math.abs(e.getBoundingClientRect().left+e.clientWidth/2-innerWidth/2)),cur=d.indexOf(Math.min(...d))
+  if(selected===cur)return
+  selected=cur
   indices.forEach((b,i)=>b.setAttribute('aria-pressed',i===cur))
   frames.forEach((f,i)=>f.classList.toggle('in-view',i===cur))
  }
@@ -115,10 +119,13 @@ $$('dialog').forEach(d=>d.addEventListener('click',ev=>{if(ev.target===d)d.close
 nav.onclose=()=>$$('.menu').forEach(b=>b.setAttribute('aria-expanded',false))
 $$('button,a',nav).forEach(a=>a.onclick=()=>nav.close())
 const sections=$$('#dock nav a').map(a=>$(a.hash))
-let queued=false
+let queued=false,currentSection=null
 function updateNav(){queued=false;let y=window.scrollY;let active=sections.filter(a=>a.getBoundingClientRect().top<innerHeight*.32).pop()
  dock.classList.toggle('active',y>Math.min(innerHeight*.64,$('#top').offsetHeight-64));dock.inert=!dock.classList.contains('active')
- $$('#dock nav a,#contents nav a').forEach(a=>{if(active&&a.hash==='#'+active.id)a.setAttribute('aria-current','location');else a.removeAttribute('aria-current')})
+ if(currentSection!==active){
+  currentSection=active
+  $$('#dock nav a,#contents nav a').forEach(a=>{if(active&&a.hash==='#'+active.id)a.setAttribute('aria-current','location');else a.removeAttribute('aria-current')})
+ }
  $('#progress').style.transform='scaleX('+Math.min(1,y/(document.documentElement.scrollHeight-innerHeight))+')'
 }
 function schedule(){if(!queued){queued=true;requestAnimationFrame(updateNav)}}window.addEventListener('scroll',schedule,{passive:true});updateNav()
@@ -147,10 +154,71 @@ v.onkeydown=e=>{if([' ','Enter'].includes(e.key)){e.preventDefault();if(!e.repea
 v.onkeyup=e=>{if([' ','Enter'].includes(e.key)){e.preventDefault();release()}}
 v.onblur=release;play.onclick=()=>{press();play.lastChild.textContent='正在播放';playTimer=setTimeout(release,100)}
 const modal=$('#zoom'),preview=$('.zoom-screen'),screens=$$('.screen')
+// Start decoding the three screens before the gallery is visible, including
+// the two offscreen slides on mobile. Keep them out of the hero's request queue.
+const galleryImages=$$('.screens img')
+function fallbackFrame(e){
+ const img=e.currentTarget
+ const path=img.getAttribute('src')
+ if(path.endsWith('.webp'))img.src=path.replace('.webp','.png')
+}
+galleryImages.forEach(img=>{
+ img.addEventListener('error',fallbackFrame)
+ if(img.complete&&!img.naturalWidth)fallbackFrame({currentTarget:img})
+})
+let warmed=false
+function warmGallery(){
+ if(warmed)return
+ warmed=true
+ galleryObserver.disconnect()
+ galleryImages.forEach(img=>{
+  img.loading='eager'
+  img.decode?.().catch(()=>{})
+ })
+}
+const galleryObserver=new IntersectionObserver(entries=>{
+ if(entries.some(e=>e.isIntersecting))warmGallery()
+},{rootMargin:'0px 0px 3200px 0px'})
+galleryObserver.observe($('#screens'))
+// A direct jump to the last section may skip the observer's lead time.
+$$('a[href="#screens"]').forEach(link=>{
+ for(const event of ['pointerenter','focus','click'])link.addEventListener(event,warmGallery,{once:true})
+})
+const zoomSlides=new Map()
+function getSlide(src){
+ const proof=$('.proof',src),key=proof.src
+ if(!zoomSlides.has(key)){
+  const slide=($('.home-frame',src)||proof).cloneNode(true)
+  const image=slide.matches('img')?slide:$('.proof',slide)
+  image.addEventListener('error',fallbackFrame)
+  image.loading='eager'
+  const rail=$('.home-rail',slide)
+  if(rail)bindRail(rail)
+  zoomSlides.set(key,slide)
+ }
+ return zoomSlides.get(key)
+}
+// Never block a zoom or swipe on a second request. If the original is slow,
+// leave the full-dimension WebP visible until the PNG is decoded.
+const loadingFull=new WeakSet()
+async function enhanceDetail(){
+ const image=$('.proof',preview)
+ if(!image||!image.src.endsWith('.webp')||loadingFull.has(image))return
+ loadingFull.add(image)
+ const full=new Image()
+ full.src=image.getAttribute('src').replace('.webp','.png')
+ try{
+  await full.decode()
+  image.src=full.getAttribute('src')
+ }catch{
+  // The preview remains usable even if the original is offline.
+ }finally{loadingFull.delete(image)}
+}
 let activeScreen=0,focusStart=null,enlarged=false
 const magnify=$('.magnify')
 function setScale(on,cx=.5,cy=.44){
  enlarged=on
+ if(on)enhanceDetail()
  preview.classList.toggle('detail',on)
  magnify.setAttribute('aria-pressed',on)
  magnify.textContent=on?'适屏':'放大'
@@ -180,7 +248,23 @@ preview.onclick=e=>{
 }
 preview.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();setScale(!enlarged)}}
 function fit(){schedule()}
-function zoom(i){activeScreen=(i+screens.length)%screens.length;const src=screens[activeScreen];$('.zoomtop strong').textContent='微光　/　'+src.dataset.title;$('.zoomnav span').textContent=(activeScreen+1)+' / '+screens.length;preview.replaceChildren(($('.home-frame',src)||$('.proof',src)).cloneNode(true));if(!activeScreen)bindRail($('.home-rail',preview));if(!modal.open)modal.showModal();setScale(false);if(!rm.matches)preview.animate([{opacity:.62,transform:'scale(.986)'},{opacity:1,transform:'scale(1)'}],{duration:260,easing:'ease-out'})}
+function zoom(i){
+ warmGallery()
+ activeScreen=(i+screens.length)%screens.length
+ const src=screens[activeScreen]
+ $('.zoomtop strong').textContent='微光　/　'+src.dataset.title
+ $('.zoomnav span').textContent=(activeScreen+1)+' / '+screens.length
+ preview.replaceChildren(getSlide(src))
+ const opening=!modal.open
+ if(opening)modal.showModal()
+ setScale(false)
+ if(!activeScreen){
+  const rail=$('.home-rail',preview)
+  rail.scrollLeft=$('.home-rail',src).scrollLeft*rail.clientWidth/Math.max(1,$('.home-rail',src).clientWidth)
+  track(rail)
+ }
+ if(opening&&!rm.matches)preview.animate([{opacity:.72},{opacity:1}],{duration:150,easing:'ease-out'})
+}
 screens.forEach((q,i)=>{q.onclick=()=>zoom(i);q.onkeydown=e=>{if(['Enter',' '].includes(e.key)){e.preventDefault();zoom(i)}};q.nextElementSibling.querySelector('h3').onclick=()=>zoom(i)})
 $('.dismiss').onclick=()=>modal.close();$$('.zoomnav button').forEach((q,i)=>q.onclick=()=>zoom(activeScreen+(i?1:-1)))
 modal.onkeydown=e=>{if(e.target.closest('.home-rail'))return;if(e.key==='ArrowLeft'||e.key==='ArrowRight')zoom(activeScreen+(e.key==='ArrowRight'?1:-1))}
@@ -195,6 +279,10 @@ const observer=new IntersectionObserver(entries=>{
   const el=entry.target
   observer.unobserve(el)
   if(rm.matches)continue
+  if(el.matches('.screens figure')){
+   if(innerWidth>760)el.animate([{opacity:.7},{opacity:1}],{duration:220,easing:'ease-out'})
+   continue
+  }
   const stagger=innerWidth>760?[...el.parentElement.children].indexOf(el)%5:0
   el.animate([{opacity:.24,translate:'0 21px'},{opacity:1,translate:'0 0'}],{duration:760,easing:'cubic-bezier(.19,.82,.26,1)',delay:stagger*62,fill:'backwards'})
  }

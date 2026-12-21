@@ -567,3 +567,9 @@ html:not([data-icon-mode="3"]) #switcher button:nth-child(n+6),html:not([data-ic
 @media(prefers-reduced-motion:reduce){.light-frames img,.light-demo:before,.light-demo:after{transition:none}}
 
 @media (scripting: enabled) { [data-defer-bg] { background-image:none } }
+
+/* Avoid blurring the whole page during touch navigation in the viewer. */
+@media (hover:none), (max-width:760px) {
+ #zoom::backdrop{background:#0b1320f5;backdrop-filter:none}
+ .screens{overscroll-behavior-x:contain}
+}
