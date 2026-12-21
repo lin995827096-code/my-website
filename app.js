@@ -347,3 +347,13 @@ const strips=[$('#switcher'),$('.services'),$('.home-rail')]
 strips.forEach(bindRail)
 function resetStrips(){strips.forEach(el=>{el.scrollLeft=0;track(el)})}
 window.addEventListener('resize',()=>strips.forEach(track))
+
+// Start downloading scenic backgrounds just before their sections enter view.
+const scenery = new IntersectionObserver((entries, observer) => {
+ for (const {isIntersecting, target} of entries) {
+  if (!isIntersecting) continue
+  target.removeAttribute('data-defer-bg')
+  observer.unobserve(target)
+ }
+}, { rootMargin:'1100px 0px' })
+$$('[data-defer-bg]').forEach(el=>scenery.observe(el))
