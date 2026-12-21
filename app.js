@@ -157,14 +157,16 @@ const modal=$('#zoom'),preview=$('.zoom-screen'),screens=$$('.screen')
 // Start decoding the three screens before the gallery is visible, including
 // the two offscreen slides on mobile. Keep them out of the hero's request queue.
 const galleryImages=$$('.screens img')
-function fallbackFrame(e){
- const img=e.currentTarget
+function usePng(img){
  const path=img.getAttribute('src')
- if(path.endsWith('.webp'))img.src=path.replace('.webp','.png')
+ if(path.endsWith('.webp'))img.src=path.replace(/(?:\.full)?\.webp$/,'.png')
 }
-galleryImages.forEach(img=>{
+function fallbackFrame(e){usePng(e.currentTarget)}
+// Only images with matching lossless PNGs have this fallback.
+const losslessAssets=$$('img[src^="assets/foil"], img[src="assets/sun.webp"], img[src="assets/logo.webp"]')
+galleryImages.concat(losslessAssets).forEach(img=>{
  img.addEventListener('error',fallbackFrame)
- if(img.complete&&!img.naturalWidth)fallbackFrame({currentTarget:img})
+ if(img.complete&&!img.naturalWidth)usePng(img)
 })
 let warmed=false
 function warmGallery(){
@@ -193,25 +195,30 @@ function getSlide(src){
   image.addEventListener('error',fallbackFrame)
   image.loading='eager'
   const rail=$('.home-rail',slide)
-  if(rail)bindRail(rail)
+  if(rail){
+   $('img',rail).addEventListener('error',fallbackFrame)
+   bindRail(rail)
+  }
   zoomSlides.set(key,slide)
  }
  return zoomSlides.get(key)
 }
-// Never block a zoom or swipe on a second request. If the original is slow,
-// leave the full-dimension WebP visible until the PNG is decoded.
+// Keep the preview visible until the lossless copy has decoded.
 const loadingFull=new WeakSet()
 async function enhanceDetail(){
  const image=$('.proof',preview)
- if(!image||!image.src.endsWith('.webp')||loadingFull.has(image))return
+ if(!image||loadingFull.has(image))return
+ const path=image.getAttribute('src')
+ if(!path.endsWith('.webp')||path.endsWith('.full.webp'))return
  loadingFull.add(image)
- const full=new Image()
- full.src=image.getAttribute('src').replace('.webp','.png')
  try{
-  await full.decode()
-  image.src=full.getAttribute('src')
- }catch{
-  // The preview remains usable even if the original is offline.
+  for(const suffix of ['.full.webp','.png']){
+   const full=new Image()
+   full.src=path.replace(/\.webp$/,suffix)
+   try{await full.decode()}catch{continue}
+   image.src=full.getAttribute('src')
+   break
+  }
  }finally{loadingFull.delete(image)}
 }
 let activeScreen=0,focusStart=null,enlarged=false
